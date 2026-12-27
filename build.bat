@@ -7,7 +7,7 @@ set "DCC=D:\Program Files (x86)\Borland\Delphi7\Bin\dcc32.exe"
 set "W11=D:\Program Files (x86)\Borland\Delphi7\Components\W11"
 set "CNG=D:\APP\delphi\cnvcl\Source\Graphic"
 set "CNC=D:\APP\delphi\cnvcl\Source\Common"
-set "ST=D:\APP\delphi\SplitTimeEditPackages\Delphi7"
+set "ST=D:\APP\delphi\StControls"
 
 "%DCC%" -Q -B -O+ -U"%W11%" -U"%CNG%" -U"%CNC%" -I"%CNC%;%CNG%" -U"%ST%" HardwareInfo.dpr
 if errorlevel 1 (

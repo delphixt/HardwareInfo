@@ -7,11 +7,11 @@ interface
 
 uses
   Windows, Messages, SysUtils, Variants, Classes, Graphics, Controls, Forms,
-  Dialogs, ExtCtrls, StdCtrls, Clipbrd,
+  Dialogs, ExtCtrls, StdCtrls, Clipbrd, Menus,
   W11Containers, W11Text, W11Range, W11Buttons, W11Edits, W11Layout, W11Flyouts,
   W11PropertyGrid, W11Navigation, W11Theme, W11Visuals, W11Color, W11Metrics,
   W11Lists, W11Charts, W11Status, W11StatusBar,
-  CnButtons, CnPanel, StTimeEdit, InlineEdit_vcl,
+  CnButtons, CnPanel, StTimeEdit, StDateEdit, StWeekEdit, InlineEdit_vcl,
   uHwTypes, uHwCollect;
 
 type
@@ -31,11 +31,14 @@ type
     cbInterval: TW11ComboBox;
     swAuto: TW11ToggleSwitch;
     btnRefresh: TCnButton;
+    btnCopyPage: TW11Button;
     btnCopy: TW11Button;
     btnExport: TW11Button;
     lblAliasTitle: TW11TextBlock;
     edAlias: TInlineEdit;
     lblTimeTitle: TW11TextBlock;
+    teDate: TStDateEdit;
+    teWeek: TStWeekEdit;
     teTime: TStTimeEdit;
     lblStatTitle: TW11TextBlock;
     lblStat1: TW11TextBlock;
@@ -116,6 +119,13 @@ type
     lblDetSub: TW11TextBlock;
     grid: TW11PropertyGrid;
 
+    pnlAbout: TPanel;
+    cardAbout: TW11Card;
+    lblAbtTitle: TW11TextBlock;
+    lblAbtSub: TW11TextBlock;
+    lblAbtIntro: TW11TextBlock;
+    gridAbout: TW11PropertyGrid;
+
     timer: TTimer;
 
     procedure FormCreate(Sender: TObject);
@@ -127,9 +137,19 @@ type
     procedure cbIntervalChange(Sender: TObject);
     procedure swAutoChange(Sender: TObject);
     procedure btnRefreshClick(Sender: TObject);
+    procedure btnCopyPageClick(Sender: TObject);
     procedure btnCopyClick(Sender: TObject);
     procedure btnExportClick(Sender: TObject);
     procedure edAliasCommit(Sender: TObject; const NewText: string);
+    procedure teDateMenu(Sender: TObject; Menu: TPopupMenu; X, Y: Integer;
+      var Handled: Boolean);
+    procedure teWeekMenu(Sender: TObject; Menu: TPopupMenu; X, Y: Integer;
+      var Handled: Boolean);
+    procedure teTimeMenu(Sender: TObject; Menu: TPopupMenu; X, Y: Integer;
+      var Handled: Boolean);
+    procedure miCopyRowClick(Sender: TObject);
+    procedure miCopyPageClick(Sender: TObject);
+    procedure MenuTimerTimer(Sender: TObject);
   private
     FSnap: THwSnapshot;
     FLive: THwLive;
@@ -153,9 +173,17 @@ type
     FSBCollect: TW11StatusPanel;
     FSBPerf: TW11StatusPanel;
     FSBGpu: TW11StatusPanel;
+    FPageMenu: TPopupMenu;
+    FmiCopyRow: TMenuItem;
+    FmiCopyPage: TMenuItem;
+    FMenuTimer: TTimer;
+    FMenuPoint: TPoint;
+    FMenuRowText: string;
     procedure WMHwFullReady(var Msg: TMessage); message WM_HW_FULL_READY;
     procedure WMHwGpuReady(var Msg: TMessage); message WM_HW_GPU_READY;
     procedure InitSide;
+    procedure InitAbout;
+    procedure InitPageMenu;
     procedure InitStatusBar;
     procedure InitChart;
     procedure RebuildNav;
@@ -170,7 +198,13 @@ type
     procedure UpdateChart;
     procedure SetInfo(const ATitle, AMsg: string; AKind: Integer);
     function CurrentSection: THwSection;
+    function CurrentPageTag: Integer;
     function BuildReportText: string;
+    function BuildPageText(ATag: Integer): string;
+    function BuildRowTextAt(ATag: Integer; const SP: TPoint): string;
+    function HitPageTag(const SP: TPoint): Integer;
+    procedure CopyCurrentPage;
+    procedure AppMessage(var Msg: TMsg; var Handled: Boolean);
     procedure DoExport;
     procedure SetStatus(const S: string);
     procedure LayoutAll;
@@ -269,6 +303,61 @@ end;
 function IfStr(Cond: Boolean; const ATrue, AFalse: string): string;
 begin
   if Cond then Result := ATrue else Result := AFalse;
+end;
+
+{ TStWeekEdit 的 Value：0=空，1=星期一 .. 7=星期日；Delphi DayOfWeek 1=星期日 .. 7=星期六 }
+function StWeekDayOf(const ADate: TDateTime): Integer;
+begin
+  Result := ((DayOfWeek(ADate) + 5) mod 7) + 1;
+end;
+
+function CardRowOf(const ALbl, AVal, ASub: string): string;
+begin
+  Result := Trim(ALbl) + ' : ' + Trim(AVal);
+  if Trim(ASub) <> '' then
+    Result := Result + '  ·  ' + Trim(ASub);
+end;
+
+function PageNameOfTag(Tag: Integer): string;
+begin
+  case Tag of
+    0: Result := '概览';
+    1: Result := '实时监控';
+    -1: Result := '关于';
+  else
+    Result := '详细信息';
+  end;
+end;
+
+function GridPropsText(G: TW11PropertyGrid): string;
+var
+  i: Integer;
+  P: TW11GridProperty;
+  CurCat: string;
+begin
+  Result := '';
+  CurCat := '';
+  if G = nil then Exit;
+  for i := 0 to G.Properties.Count - 1 do
+  begin
+    P := TW11GridProperty(G.Properties.Items[i]);
+    if P.Category <> CurCat then
+    begin
+      if Result <> '' then Result := Result + #13#10;
+      CurCat := P.Category;
+      if CurCat <> '' then Result := Result + '[' + CurCat + ']' + #13#10;
+    end;
+    Result := Result + P.Name + ' : ' + P.Value + #13#10;
+  end;
+end;
+
+function FirstLineOf(const S: string): string;
+var
+  P: Integer;
+begin
+  P := Pos(#13#10, S);
+  if P > 0 then Result := Copy(S, 1, P - 1) else Result := S;
+  if Length(Result) > 60 then Result := Copy(Result, 1, 60) + '…';
 end;
 
 function OrDash(const S: string): string;
@@ -371,7 +460,7 @@ begin
   lblTopStat.Foreground := tcAccent;
   lblTopStat.Alignment := taRightJustify;
 
-  { 左侧导航先放两项，快照到达后再追加各硬件分类 }
+  { 左侧导航：固定两项 + 底部分隔线与“关于”；快照到达后再插入各硬件分类 }
   FUpdatingNav := True;
   nav.Items.BeginUpdate;
   try
@@ -385,6 +474,16 @@ begin
     It.Description := 'CPU / 内存 / 磁盘 / 网络';
     It.Icon := Ord(icoClock);
     It.Tag := 1;
+    It := nav.Items.Add;
+    It.Separator := True;
+    It.Group := igSecondary;
+    It.Tag := -2;
+    It := nav.Items.Add;
+    It.Caption := '关于';
+    It.Description := '程序信息与版本';
+    It.Icon := Ord(icoInfo);
+    It.Group := igSecondary;
+    It.Tag := -1;
   finally
     nav.Items.EndUpdate;
   end;
@@ -392,6 +491,8 @@ begin
   FUpdatingNav := False;
 
   InitSide;
+  InitAbout;
+  InitPageMenu;
   InitStatusBar;
 
   FLive := THwLive.Create;
@@ -406,6 +507,7 @@ begin
   Constraints.MinHeight := 720;
   FLayoutReady := True;
   LayoutAll;
+  Application.OnMessage := AppMessage;
 end;
 
 procedure TfrmMain.FormResize(Sender: TObject);
@@ -453,6 +555,8 @@ begin
   btnRefresh.Font.Color := clWhite;
   btnRefresh.Font.Style := [fsBold];
 
+  btnCopyPage.Caption := '复制本页';
+  btnCopyPage.Kind := bkStandard;
   btnCopy.Caption := '复制完整报告';
   btnCopy.Kind := bkStandard;
   btnExport.Caption := '导出报告文件';
@@ -464,9 +568,23 @@ begin
   edAlias.Text := FAlias;
   edAlias.Font.Color := clBlack;
 
-  lblTimeTitle.Caption := '当前时间';
+  lblTimeTitle.Caption := '当前日期 · 星期 · 时间';
   lblTimeTitle.TextStyle := txCaption;
   lblTimeTitle.Foreground := tcSecondary;
+
+  { 当前日期 / 星期 / 时间：使用 StControls 的日期、星期、时间编辑控件；
+    三者均为只读时钟显示，右键菜单通过 OnSegmentMenuPopup 拦截不弹出 }
+  teDate.Font.Name := 'Consolas';
+  teDate.Font.Height := -12;
+  teDate.TabStop := False;
+  teWeek.Font.Name := 'Microsoft YaHei UI';
+  teWeek.Font.Height := -12;
+  teWeek.TabStop := False;
+  teTime.Font.Name := 'Consolas';
+  teTime.Font.Height := -12;
+  teTime.TabStop := False;
+  teDate.Value := FormatDateTime('yyyy-mm-dd', Now);
+  teWeek.Value := IntToStr(StWeekDayOf(Now));
   teTime.Value := FormatDateTime('hh:mm:ss,zzz', Now);
 
   lblStatTitle.Caption := '采集状态';
@@ -482,7 +600,7 @@ begin
   lblStat3.TextStyle := txCaption;
   lblStat3.Foreground := tcSecondary;
 
-  lblSideNote.Caption := 'WMI 静态档案 + 原生 API 实时采样；不加载内核驱动，不依赖 .NET 或第三方运行库。';
+  lblSideNote.Caption := 'WMI 档案 + 原生 API 实时采样；不加载驱动，无运行库依赖。';
   lblSideNote.TextStyle := txCaption;
   lblSideNote.Foreground := tcTertiary;
   lblSideNote.WordWrap := True;
@@ -588,10 +706,137 @@ begin
   cbInterval.OnChange := cbIntervalChange;
   swAuto.OnChange := swAutoChange;
   btnRefresh.OnClick := btnRefreshClick;
+  btnCopyPage.OnClick := btnCopyPageClick;
   btnCopy.OnClick := btnCopyClick;
   btnExport.OnClick := btnExportClick;
   edAlias.OnCommit := edAliasCommit;
+  teDate.OnSegmentMenuPopup := teDateMenu;
+  teWeek.OnSegmentMenuPopup := teWeekMenu;
+  teTime.OnSegmentMenuPopup := teTimeMenu;
   nav.OnChange := navChange;
+end;
+
+{ 让日期 / 星期 / 时间控件的右键分段菜单不弹出：仅把 Handled 置 True }
+procedure TfrmMain.teDateMenu(Sender: TObject; Menu: TPopupMenu; X, Y: Integer;
+  var Handled: Boolean);
+begin
+  Handled := True;
+end;
+
+procedure TfrmMain.teWeekMenu(Sender: TObject; Menu: TPopupMenu; X, Y: Integer;
+  var Handled: Boolean);
+begin
+  Handled := True;
+end;
+
+procedure TfrmMain.teTimeMenu(Sender: TObject; Menu: TPopupMenu; X, Y: Integer;
+  var Handled: Boolean);
+begin
+  Handled := True;
+end;
+
+procedure TfrmMain.InitPageMenu;
+begin
+  FPageMenu := TPopupMenu.Create(Self);
+  FmiCopyRow := TMenuItem.Create(FPageMenu);
+  FmiCopyRow.Caption := '复制当前行';
+  FmiCopyRow.OnClick := miCopyRowClick;
+  FmiCopyPage := TMenuItem.Create(FPageMenu);
+  FmiCopyPage.Caption := '复制当前页';
+  FmiCopyPage.OnClick := miCopyPageClick;
+  FPageMenu.Items.Add(FmiCopyRow);
+  FPageMenu.Items.Add(FmiCopyPage);
+  try
+    FPageMenu.AutoHotkeys := maManual;
+  except
+  end;
+  FMenuTimer := TTimer.Create(Self);
+  FMenuTimer.Interval := 70;
+  FMenuTimer.Enabled := False;
+  FMenuTimer.OnTimer := MenuTimerTimer;
+  FMenuRowText := '';
+end;
+
+procedure TfrmMain.MenuTimerTimer(Sender: TObject);
+var
+  Tag: Integer;
+begin
+  FMenuTimer.Enabled := False;
+  if csDestroying in ComponentState then Exit;
+  Tag := HitPageTag(FMenuPoint);
+  if Tag = -99 then Exit;
+  FMenuRowText := BuildRowTextAt(Tag, FMenuPoint);
+  FmiCopyRow.Enabled := FMenuRowText <> '';
+  FmiCopyRow.Caption := '复制当前行';
+  try
+    FPageMenu.Popup(FMenuPoint.X, FMenuPoint.Y);
+  except
+  end;
+end;
+
+procedure TfrmMain.InitAbout;
+var
+  P: TW11GridProperty;
+
+  procedure AddRow(const ACat, AName, AValue: string);
+  begin
+    P := gridAbout.Properties.Add;
+    P.Category := ACat;
+    P.Name := AName;
+    P.Value := AValue;
+    P.ReadOnly := True;
+    P.Hint := AValue;
+  end;
+
+begin
+  lblAbtTitle.Caption := '关于本软件';
+  lblAbtTitle.TextStyle := txSubtitle;
+  lblAbtTitle.Foreground := tcPrimary;
+  lblAbtSub.Caption := AppCaption + '  ·  版本 ' + AppVersion + '  ·  Delphi 7 原生 VCL';
+  lblAbtSub.TextStyle := txCaption;
+  lblAbtSub.Foreground := tcSecondary;
+  lblAbtIntro.Caption :=
+    '一个约 0.97 MB 的单文件硬件档案与实时监控工具：离线采集 10 大类硬件信息，实时显示 CPU / 内存 / GPU / 磁盘 / 网络，支持复制本页、右键菜单与完整报告导出。';
+  lblAbtIntro.TextStyle := txBody;
+  lblAbtIntro.Foreground := tcPrimary;
+  lblAbtIntro.WordWrap := True;
+
+  gridAbout.ShowBorder := False;
+  gridAbout.ShowDescription := False;
+  gridAbout.ShowHint := True;
+  gridAbout.NameWidth := 200;
+  gridAbout.Radius := 0;
+  gridAbout.Surface := sfTransparent;
+
+  gridAbout.Properties.BeginUpdate;
+  try
+    gridAbout.Properties.Clear;
+    AddRow('程序信息', '软件名称', AppName);
+    AddRow('程序信息', '版本', AppVersion + '（文件版本 1.0.0.0）');
+    AddRow('程序信息', '程序体积', '约 0.97 MB（约 990 KB，单个 EXE）');
+    AddRow('程序信息', '编译环境', 'Borland Delphi 7（dcc32 15.0，VCL）');
+    AddRow('程序信息', '界面组件', 'W11 Components · CnPack · StControls');
+    AddRow('程序信息', '运行依赖', '仅 Windows 系统 DLL；无需 .bpl / .NET / VC++ 运行库');
+    AddRow('程序信息', '运行环境', 'Windows 10 / 11，32 / 64 位系统，普通用户权限');
+
+    AddRow('核心优势', '体积小巧', '完整功能打包为单个约 0.97 MB 的绿色 EXE');
+    AddRow('核心优势', '零依赖', '组件静态链接，目标机器无需安装运行库或 BPL');
+    AddRow('核心优势', '信息全面', '10 大类、421 项硬件档案');
+    AddRow('核心优势', '采集轻快', 'WMI 精简列 + Win32 API + PDH，后台线程采集');
+    AddRow('核心优势', '安全克制', '不加载驱动、不联网、不上传数据');
+    AddRow('核心优势', '实时监控', 'CPU / 内存 / 磁盘 / 网络每秒采样，GPU 经 PDH 采样');
+    AddRow('核心优势', '报告能力', '复制当前行 / 当前页 / 完整报告，导出 UTF-8 报告');
+    AddRow('核心优势', '现代界面', '卡片式界面，响应式布局（最小 1100×720），含关于页');
+
+    AddRow('隐私与声明', '数据来源', 'WMI / CIM、Win32 API、PDH 计数器、注册表只读');
+    AddRow('隐私与声明', '网络访问', '不发起任何网络请求，完全离线');
+    AddRow('隐私与声明', '本地写入', '仅主动复制 / 导出时写剪贴板或用户指定文件');
+    AddRow('隐私与声明', '参考与致谢', 'LiteMonitor；W11 Components、CnPack、StControls');
+    AddRow('隐私与声明', '版权说明', '本地离线工具，仅供学习与个人使用；组件遵循各自许可');
+  finally
+    gridAbout.Properties.EndUpdate;
+  end;
+  gridAbout.Invalidate;
 end;
 
 procedure TfrmMain.InitStatusBar;
@@ -622,6 +867,7 @@ end;
 
 procedure TfrmMain.FormDestroy(Sender: TObject);
 begin
+  Application.OnMessage := nil;
   timer.Enabled := False;
   if FWorker <> nil then
   begin
@@ -706,7 +952,7 @@ begin
   UpdateStaticUI;
 
   Sec := CurrentSection;
-  if (Sec <> nil) and (nav.ItemIndex >= 2) then
+  if Sec <> nil then
     FillGrid(Sec);
 
   lblStat1.Caption := '采集完成';
@@ -917,6 +1163,8 @@ begin
     subL1.Caption := '每秒采样';
 
   lblTopStat.Caption := Format('CPU %s   内存 %d%%   %s', [CpuTxt, FLive.MemUsage, NowStr]);
+  teDate.Value := FormatDateTime('yyyy-mm-dd', Now);
+  teWeek.Value := IntToStr(StWeekDayOf(Now));
   teTime.Value := FormatDateTime('hh:mm:ss,zzz', Now);
 
   PushHistory;
@@ -925,19 +1173,42 @@ end;
 
 { ---------------------------- 导航与详情 ---------------------------- }
 
+function TfrmMain.CurrentPageTag: Integer;
+var
+  It: TW11Item;
+begin
+  Result := 0;
+  if (nav = nil) or (nav.Items.Count = 0) then Exit;
+  if (nav.ItemIndex < 0) or (nav.ItemIndex >= nav.Items.Count) then Exit;
+  It := nav.Items[nav.ItemIndex];
+  if It.Separator then Exit;
+  Result := It.Tag;
+end;
+
 procedure TfrmMain.RebuildNav;
 var
-  i, Cur: Integer;
+  i, CurTag, NewIdx, k: Integer;
   It: TW11Item;
   Sec: THwSection;
 begin
   if (FSnap = nil) or FNavBuilt then Exit;
   FNavBuilt := True;
-  Cur := nav.ItemIndex;
+  CurTag := CurrentPageTag;
   FUpdatingNav := True;
   try
     nav.Items.BeginUpdate;
     try
+      nav.Items.Clear;
+      It := nav.Items.Add;
+      It.Caption := '概览';
+      It.Description := '硬件摘要与实时概览';
+      It.Icon := Ord(icoHome);
+      It.Tag := 0;
+      It := nav.Items.Add;
+      It.Caption := '实时监控';
+      It.Description := 'CPU / 内存 / 磁盘 / 网络';
+      It.Icon := Ord(icoClock);
+      It.Tag := 1;
       for i := 0 to FSnap.Sections.Count - 1 do
       begin
         Sec := THwSection(FSnap.Sections[i]);
@@ -947,10 +1218,27 @@ begin
         It.Icon := NavIconFor(Sec.Key);
         It.Tag := i + 2;
       end;
+      It := nav.Items.Add;
+      It.Separator := True;
+      It.Group := igSecondary;
+      It.Tag := -2;
+      It := nav.Items.Add;
+      It.Caption := '关于';
+      It.Description := '程序信息与版本';
+      It.Icon := Ord(icoInfo);
+      It.Group := igSecondary;
+      It.Tag := -1;
     finally
       nav.Items.EndUpdate;
     end;
-    nav.ItemIndex := Cur;
+    NewIdx := 0;
+    for k := 0 to nav.Items.Count - 1 do
+      if (not nav.Items[k].Separator) and (nav.Items[k].Tag = CurTag) then
+      begin
+        NewIdx := k;
+        Break;
+      end;
+    nav.ItemIndex := NewIdx;
   finally
     FUpdatingNav := False;
   end;
@@ -958,11 +1246,13 @@ end;
 
 function TfrmMain.CurrentSection: THwSection;
 var
-  Idx: Integer;
+  Tag, Idx: Integer;
 begin
   Result := nil;
-  if (FSnap = nil) or (nav.ItemIndex < 2) then Exit;
-  Idx := nav.ItemIndex - 2;
+  if FSnap = nil then Exit;
+  Tag := CurrentPageTag;
+  if Tag < 2 then Exit;
+  Idx := Tag - 2;
   if (Idx >= 0) and (Idx < FSnap.Sections.Count) then
     Result := THwSection(FSnap.Sections[Idx]);
 end;
@@ -1009,8 +1299,10 @@ procedure TfrmMain.ShowPage(Index: Integer);
 var
   Sec: THwSection;
 begin
+  { Index 为导航项 Tag：0=概览，1=实时监控，-1=关于，>=2=硬件分类（Index-2） }
   pnlOverview.Visible := Index = 0;
   pnlLive.Visible := Index = 1;
+  pnlAbout.Visible := Index = -1;
   pnlDetail.Visible := Index >= 2;
   if Index = 1 then
     UpdateChart;
@@ -1031,7 +1323,7 @@ end;
 procedure TfrmMain.navChange(Sender: TObject);
 begin
   if FUpdatingNav then Exit;
-  ShowPage(nav.ItemIndex);
+  ShowPage(CurrentPageTag);
 end;
 
 { ---------------------------- 交互事件 ---------------------------- }
@@ -1181,6 +1473,246 @@ begin
   DoExport;
 end;
 
+{ ---------------------------- 复制本页与右键菜单 ---------------------------- }
+
+function TfrmMain.BuildPageText(ATag: Integer): string;
+var
+  NL: string;
+const
+  CardFmt = '%s : %s';
+begin
+  NL := #13#10;
+  Result := '';
+  case ATag of
+    0:
+      begin
+        Result := AppName + ' · 概览' + NL
+          + '生成时间 : ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', Now) + NL
+          + '设备别名 : ' + Trim(FAlias) + NL + NL;
+        Result := Result + Format(CardFmt, [lbl1.Caption, val1.Caption]) + '  ·  ' + sub1.Caption + NL;
+        Result := Result + Format(CardFmt, [lbl2.Caption, val2.Caption]) + '  ·  ' + sub2.Caption + NL;
+        Result := Result + Format(CardFmt, [lbl3.Caption, val3.Caption]) + '  ·  ' + sub3.Caption + NL;
+        Result := Result + Format(CardFmt, [lbl4.Caption, val4.Caption]) + '  ·  ' + sub4.Caption + NL;
+        Result := Result + Format(CardFmt, [lbl5.Caption, val5.Caption]) + '  ·  ' + sub5.Caption + NL;
+        Result := Result + Format(CardFmt, [lbl6.Caption, val6.Caption]) + '  ·  ' + sub6.Caption + NL + NL;
+        Result := Result + lblSumTitle.Caption + NL
+          + lblSumOs.Caption + NL
+          + lblSumBoard.Caption + NL
+          + lblSumBios.Caption + NL
+          + lblSumNet.Caption + NL;
+        if FSnap <> nil then
+          Result := Result + NL + Format('快照时间 : %s  ·  信息条目 %d 项 / %d 类  ·  采集耗时 %d ms',
+            [FormatDateTime('yyyy-mm-dd hh:nn:ss', FSnap.BuiltAt), FSnap.TotalRows,
+             FSnap.Sections.Count, FSnap.CollectMs]) + NL;
+      end;
+    1:
+      begin
+        Result := AppName + ' · 实时监控' + NL
+          + '生成时间 : ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', Now) + NL + NL;
+        Result := Result + Format(CardFmt, [lblL1.Caption, valL1.Caption]) + '  ·  ' + subL1.Caption + NL;
+        Result := Result + Format(CardFmt, [lblL2.Caption, valL2.Caption]) + '  ·  ' + subL2.Caption + NL;
+        Result := Result + Format(CardFmt, [lblL3.Caption, valL3.Caption]) + '  ·  ' + subL3.Caption + NL;
+        Result := Result + Format(CardFmt, [lblL4.Caption, valL4.Caption]) + '  ·  ' + subL4.Caption + NL + NL;
+        Result := Result + lblLiveTitle.Caption + NL + lblLiveSub.Caption + NL
+          + 'CPU 趋势（最近 30 秒） : ' + HistToStr(FHistCpu) + NL
+          + '内存趋势（最近 30 秒） : ' + HistToStr(FHistMem) + NL + NL
+          + infoLive.Title + ' : ' + infoLive.Message + NL + NL
+          + lblLiveHint.Caption + NL;
+      end;
+    -1:
+      begin
+        Result := AppName + ' · 关于' + NL
+          + '生成时间 : ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', Now) + NL + NL
+          + lblAbtIntro.Caption + NL + NL
+          + GridPropsText(gridAbout);
+      end;
+  else
+    begin
+      if FSnap = nil then
+      begin
+        Result := AppName + ' · 详细信息' + NL + '正在等待硬件采集完成…' + NL;
+        Exit;
+      end;
+      Result := lblDetTitle.Caption + NL + lblDetSub.Caption + NL
+        + '快照时间 : ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', FSnap.BuiltAt) + NL + NL
+        + GridPropsText(grid);
+    end;
+  end;
+end;
+
+function TfrmMain.BuildRowTextAt(ATag: Integer; const SP: TPoint): string;
+
+  function HitCard(Card: TControl): Boolean;
+  var
+    Local: TPoint;
+  begin
+    Local := Card.ScreenToClient(SP);
+    Result := PtInRect(Card.ClientRect, Local);
+  end;
+
+begin
+  Result := '';
+  if ATag >= 2 then
+  begin
+    if HitCard(grid) and (grid.Selected <> nil) then
+      Result := grid.Selected.Name + ' : ' + grid.Selected.Value;
+    Exit;
+  end;
+  if ATag = -1 then
+  begin
+    if HitCard(gridAbout) and (gridAbout.Selected <> nil) then
+      Result := gridAbout.Selected.Name + ' : ' + gridAbout.Selected.Value;
+    Exit;
+  end;
+  if ATag = 0 then
+  begin
+    if HitCard(card1) then begin Result := CardRowOf(lbl1.Caption, val1.Caption, sub1.Caption); Exit; end;
+    if HitCard(card2) then begin Result := CardRowOf(lbl2.Caption, val2.Caption, sub2.Caption); Exit; end;
+    if HitCard(card3) then begin Result := CardRowOf(lbl3.Caption, val3.Caption, sub3.Caption); Exit; end;
+    if HitCard(card4) then begin Result := CardRowOf(lbl4.Caption, val4.Caption, sub4.Caption); Exit; end;
+    if HitCard(card5) then begin Result := CardRowOf(lbl5.Caption, val5.Caption, sub5.Caption); Exit; end;
+    if HitCard(card6) then begin Result := CardRowOf(lbl6.Caption, val6.Caption, sub6.Caption); Exit; end;
+    if HitCard(info) then begin Result := '采集状态 : ' + info.Title + ' · ' + info.Message; Exit; end;
+    if HitCard(cardSum) then
+    begin
+      Result := lblSumTitle.Caption + #13#10
+        + lblSumOs.Caption + #13#10 + lblSumBoard.Caption + #13#10
+        + lblSumBios.Caption + #13#10 + lblSumNet.Caption;
+      Exit;
+    end;
+  end;
+  if ATag = 1 then
+  begin
+    if HitCard(cardL1) then begin Result := CardRowOf(lblL1.Caption, valL1.Caption, subL1.Caption); Exit; end;
+    if HitCard(cardL2) then begin Result := CardRowOf(lblL2.Caption, valL2.Caption, subL2.Caption); Exit; end;
+    if HitCard(cardL3) then begin Result := CardRowOf(lblL3.Caption, valL3.Caption, subL3.Caption); Exit; end;
+    if HitCard(cardL4) then begin Result := CardRowOf(lblL4.Caption, valL4.Caption, subL4.Caption); Exit; end;
+    if HitCard(cardChart) then
+    begin
+      Result := lblLiveTitle.Caption + ' : CPU ' + valL1.Caption + ' · 内存 ' + valL2.Caption
+        + '（' + lblLiveSub.Caption + '）';
+      Exit;
+    end;
+    if HitCard(infoLive) then
+    begin
+      Result := infoLive.Title + ' : ' + infoLive.Message;
+      Exit;
+    end;
+  end;
+end;
+
+function TfrmMain.HitPageTag(const SP: TPoint): Integer;
+var
+  P: TPoint;
+begin
+  Result := -99;
+  if pnlOverview.Visible then
+  begin
+    P := pnlOverview.ScreenToClient(SP);
+    if PtInRect(pnlOverview.ClientRect, P) then begin Result := 0; Exit; end;
+  end;
+  if pnlLive.Visible then
+  begin
+    P := pnlLive.ScreenToClient(SP);
+    if PtInRect(pnlLive.ClientRect, P) then begin Result := 1; Exit; end;
+  end;
+  if pnlAbout.Visible then
+  begin
+    P := pnlAbout.ScreenToClient(SP);
+    if PtInRect(pnlAbout.ClientRect, P) then begin Result := -1; Exit; end;
+  end;
+  if pnlDetail.Visible then
+  begin
+    P := pnlDetail.ScreenToClient(SP);
+    if PtInRect(pnlDetail.ClientRect, P) then
+    begin
+      Result := CurrentPageTag;
+      if Result < 2 then Result := 2;
+      Exit;
+    end;
+  end;
+end;
+
+procedure TfrmMain.CopyCurrentPage;
+var
+  Tag, N: Integer;
+  Txt: string;
+begin
+  Tag := CurrentPageTag;
+  Txt := BuildPageText(Tag);
+  if Trim(Txt) = '' then
+  begin
+    SetInfo('没有可复制的内容', '当前页面暂无可复制的文本。', 2);
+    Exit;
+  end;
+  try
+    Clipboard.AsText := Txt;
+    N := Length(Txt);
+    SetInfo('本页已复制', Format('当前页面“%s”内容已复制到剪贴板（%d 字符）。', [PageNameOfTag(Tag), N]), 1);
+    SetStatus('已复制当前页：' + PageNameOfTag(Tag));
+  except
+    on E: Exception do
+      SetInfo('复制失败', E.Message, 3);
+  end;
+end;
+
+procedure TfrmMain.btnCopyPageClick(Sender: TObject);
+begin
+  CopyCurrentPage;
+end;
+
+procedure TfrmMain.miCopyPageClick(Sender: TObject);
+begin
+  CopyCurrentPage;
+end;
+
+procedure TfrmMain.miCopyRowClick(Sender: TObject);
+begin
+  if Trim(FMenuRowText) = '' then Exit;
+  try
+    Clipboard.AsText := FMenuRowText;
+    SetInfo('已复制当前行', '已复制到剪贴板：' + FirstLineOf(FMenuRowText), 1);
+    SetStatus('已复制当前行到剪贴板');
+  except
+    on E: Exception do
+      SetInfo('复制失败', E.Message, 3);
+  end;
+end;
+
+procedure TfrmMain.AppMessage(var Msg: TMsg; var Handled: Boolean);
+var
+  SP: TPoint;
+  Tag: Integer;
+  InGrid: Boolean;
+begin
+  if (Msg.message <> WM_RBUTTONDOWN) and (Msg.message <> WM_RBUTTONUP) then Exit;
+  GetCursorPos(SP);
+  Tag := HitPageTag(SP);
+  if Tag = -99 then Exit;                    { 右侧控制面板等非页面区域不弹页面菜单 }
+
+  if Msg.message = WM_RBUTTONDOWN then
+  begin
+    { 属性表内部用子窗口绘制列表，右键不会自动选行：
+      注入一次真实左键输入，让属性表选中光标所在行，供“复制当前行”使用 }
+    InGrid := False;
+    if Tag >= 2 then
+      InGrid := (Msg.hwnd = grid.Handle) or IsChild(grid.Handle, Msg.hwnd)
+    else if Tag = -1 then
+      InGrid := (Msg.hwnd = gridAbout.Handle) or IsChild(gridAbout.Handle, Msg.hwnd);
+    if InGrid then
+    begin
+      mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+      mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+    end;
+    Exit;
+  end;
+
+  { WM_RBUTTONUP：延迟约 70 ms 再弹菜单，等待上面注入的左键选中行生效 }
+  FMenuPoint := SP;
+  FMenuTimer.Enabled := True;
+  Handled := True;
+end;
+
 { ---------------------------- 响应式布局 ---------------------------- }
 
 procedure TfrmMain.LayoutAll;
@@ -1205,25 +1737,28 @@ begin
   W := cardSide.Width - 36;
   if W < 180 then W := 180;
   X := 18;
-  lblSideTitle.SetBounds(X, 12, W, 26);
-  lblSideSub.SetBounds(X, 38, W, 18);
-  lblIntTitle.SetBounds(X, 64, W, 18);
-  cbInterval.SetBounds(X, 84, W, 30);
-  swAuto.SetBounds(X, 120, W, 28);
-  btnRefresh.SetBounds(X, 156, W, 36);
-  btnCopy.SetBounds(X, 200, W, 34);
-  btnExport.SetBounds(X, 240, W, 34);
-  lblAliasTitle.SetBounds(X, 284, W, 18);
-  edAlias.SetBounds(X, 303, W, 28);
-  lblTimeTitle.SetBounds(X, 340, W, 18);
-  teTime.SetBounds(X, 359, 136, 44);
-  lblStatTitle.SetBounds(X, 412, W, 18);
-  lblStat1.SetBounds(X, 430, W, 20);
-  lblStat2.SetBounds(X, 450, W, 18);
-  lblStat3.SetBounds(X, 468, W, 18);
-  NoteH := cardSide.Height - 494 - 12;
-  if NoteH < 34 then NoteH := 34;
-  lblSideNote.SetBounds(X, 494, W, NoteH);
+  lblSideTitle.SetBounds(X, 10, W, 26);
+  lblSideSub.SetBounds(X, 34, W, 16);
+  lblIntTitle.SetBounds(X, 54, W, 16);
+  cbInterval.SetBounds(X, 70, W, 28);
+  swAuto.SetBounds(X, 100, W, 26);
+  btnRefresh.SetBounds(X, 130, W, 34);
+  btnCopyPage.SetBounds(X, 168, W, 32);
+  btnCopy.SetBounds(X, 204, W, 32);
+  btnExport.SetBounds(X, 240, W, 32);
+  lblAliasTitle.SetBounds(X, 280, W, 16);
+  edAlias.SetBounds(X, 297, W, 26);
+  lblTimeTitle.SetBounds(X, 329, W, 16);
+  teDate.SetBounds(X, 347, 132, 44);
+  teWeek.SetBounds(X + 132 + 8, 347, W - 132 - 8, 44);
+  teTime.SetBounds(X, 395, 132, 44);
+  lblStatTitle.SetBounds(X, 445, W, 16);
+  lblStat1.SetBounds(X, 462, W, 20);
+  lblStat2.SetBounds(X, 481, W, 18);
+  lblStat3.SetBounds(X, 499, W, 18);
+  NoteH := cardSide.Height - 521 - 10;
+  if NoteH < 30 then NoteH := 30;
+  lblSideNote.SetBounds(X, 521, W, NoteH);
 
   W := pnlMain.ClientWidth;
   H := pnlMain.ClientHeight;
@@ -1287,6 +1822,19 @@ begin
     grid.NameWidth := 250
   else
     grid.NameWidth := 220;
+
+  { ---- 关于页：标题 + 简介 + 信息属性表 ---- }
+  cardAbout.SetBounds(M, 12, W - M * 2, H - 24);
+  lblAbtTitle.SetBounds(20, 12, cardAbout.Width - 40, 28);
+  lblAbtSub.SetBounds(20, 42, cardAbout.Width - 40, 18);
+  lblAbtIntro.SetBounds(20, 68, cardAbout.Width - 40, 52);
+  gridAbout.SetBounds(16, 128, cardAbout.Width - 32, cardAbout.Height - 144);
+  if gridAbout.Width >= 900 then
+    gridAbout.NameWidth := 240
+  else if gridAbout.Width >= 700 then
+    gridAbout.NameWidth := 210
+  else
+    gridAbout.NameWidth := 180;
 
   { ---- 状态栏：四个面板按窗口宽度等比分配 ---- }
   W := sb.ClientWidth;

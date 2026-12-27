@@ -147,13 +147,21 @@ object frmMain: TfrmMain
         Caption = '立即刷新'
         TabOrder = 2
       end
+      object btnCopyPage: TW11Button
+        Left = 18
+        Top = 188
+        Width = 228
+        Height = 34
+        Caption = '复制本页'
+        TabOrder = 3
+      end
       object btnCopy: TW11Button
         Left = 18
         Top = 230
         Width = 228
         Height = 36
         Caption = '复制完整报告'
-        TabOrder = 3
+        TabOrder = 4
       end
       object btnExport: TW11Button
         Left = 18
@@ -162,7 +170,7 @@ object frmMain: TfrmMain
         Height = 36
         Caption = '导出报告文件'
         Kind = bkAccent
-        TabOrder = 4
+        TabOrder = 5
       end
       object lblAliasTitle: TW11TextBlock
         Left = 18
@@ -193,15 +201,15 @@ object frmMain: TfrmMain
         Top = 392
         Width = 220
         Height = 18
-        Caption = '当前时间'
+        Caption = '当前日期 · 星期 · 时间'
         Foreground = tcSecondary
         TextStyle = txCaption
       end
-      object teTime: TStTimeEdit
+      object teDate: TStDateEdit
         Left = 18
-        Top = 412
-        Width = 136
-        Height = 46
+        Top = 414
+        Width = 132
+        Height = 44
         Font.Charset = DEFAULT_CHARSET
         Font.Color = clWindowText
         Font.Height = -12
@@ -209,6 +217,34 @@ object frmMain: TfrmMain
         Font.Style = []
         ParentFont = False
         TabOrder = 6
+        TabStop = False
+      end
+      object teWeek: TStWeekEdit
+        Left = 158
+        Top = 414
+        Width = 88
+        Height = 44
+        Font.Charset = DEFAULT_CHARSET
+        Font.Color = clWindowText
+        Font.Height = -12
+        Font.Name = 'Microsoft YaHei UI'
+        Font.Style = []
+        ParentFont = False
+        TabOrder = 7
+        TabStop = False
+      end
+      object teTime: TStTimeEdit
+        Left = 18
+        Top = 462
+        Width = 132
+        Height = 44
+        Font.Charset = DEFAULT_CHARSET
+        Font.Color = clWindowText
+        Font.Height = -12
+        Font.Name = 'Consolas'
+        Font.Style = []
+        ParentFont = False
+        TabOrder = 8
         TabStop = False
       end
       object lblStatTitle: TW11TextBlock
@@ -874,6 +910,66 @@ object frmMain: TfrmMain
           Top = 78
           Width = 664
           Height = 540
+          Radius = 0
+          ShowBorder = False
+          ShowDescription = False
+          Surface = sfTransparent
+          TabOrder = 0
+        end
+      end
+    end
+    object pnlAbout: TPanel
+      Left = 0
+      Top = 0
+      Width = 724
+      Height = 668
+      Align = alClient
+      BevelOuter = bvNone
+      Color = 16184563
+      ParentBackground = False
+      TabOrder = 3
+      Visible = False
+      object cardAbout: TW11Card
+        Left = 16
+        Top = 16
+        Width = 696
+        Height = 636
+        Radius = 10
+        ShowBorder = True
+        Surface = sfCard
+        object lblAbtTitle: TW11TextBlock
+          Left = 20
+          Top = 16
+          Width = 648
+          Height = 28
+          Caption = '关于本软件'
+          Foreground = tcPrimary
+          TextStyle = txSubtitle
+        end
+        object lblAbtSub: TW11TextBlock
+          Left = 20
+          Top = 46
+          Width = 648
+          Height = 18
+          Caption = '硬件信息查看器 · HardwareInfo'
+          Foreground = tcSecondary
+          TextStyle = txCaption
+        end
+        object lblAbtIntro: TW11TextBlock
+          Left = 20
+          Top = 74
+          Width = 648
+          Height = 48
+          Caption = '轻量级硬件信息查看器'
+          Foreground = tcPrimary
+          TextStyle = txBody
+          WordWrap = True
+        end
+        object gridAbout: TW11PropertyGrid
+          Left = 16
+          Top = 136
+          Width = 664
+          Height = 480
           Radius = 0
           ShowBorder = False
           ShowDescription = False
