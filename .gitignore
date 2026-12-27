@@ -1,0 +1,22 @@
+# Delphi build artifacts
+*.dcu
+*.exe
+*.dsk
+*.dof
+*.cfg
+*.local
+*.identcache
+*.stat
+*.bak
+__history/
+__recovery/
+Win32/
+Debug/
+Release/
+
+# Local private docs, sample report and probe scripts (contain hostname / paths / serials)
+docs/
+*.log
+.probe/
+build/
+HardwareInfo_DESKTOP-*.txt

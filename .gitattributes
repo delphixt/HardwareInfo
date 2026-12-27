@@ -1,0 +1,8 @@
+# Keep Delphi sources byte-exact: ANSI/GBK + CRLF, no EOL conversion
+*.pas -text
+*.dfm -text
+*.dpr -text
+*.rc -text
+*.bat -text
+*.RES binary
+*.png binary
