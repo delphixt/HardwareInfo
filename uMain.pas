@@ -533,6 +533,9 @@ begin
   cbInterval.Items.Add('10 秒');
   cbInterval.Items.Add('30 秒');
   cbInterval.Items.Add('60 秒');
+  cbInterval.Items.Add('5 分钟');
+  cbInterval.Items.Add('10 分钟');
+  cbInterval.Items.Add('不刷新');
   cbInterval.ItemIndex := 3;
 
   swAuto.Caption := '自动刷新';
@@ -583,6 +586,10 @@ begin
   teTime.Font.Name := 'Consolas';
   teTime.Font.Height := -12;
   teTime.TabStop := False;
+  { 三个时钟仅作展示：StControls 的 ReadOnly 禁止键盘/鼠标改写，切走焦点 }
+  teDate.ReadOnly := True;
+  teWeek.ReadOnly := True;
+  teTime.ReadOnly := True;
   teDate.Value := FormatDateTime('yyyy-mm-dd', Now);
   teWeek.Value := IntToStr(StWeekDayOf(Now));
   teTime.Value := FormatDateTime('hh:mm:ss,zzz', Now);
@@ -796,7 +803,7 @@ begin
   lblAbtSub.TextStyle := txCaption;
   lblAbtSub.Foreground := tcSecondary;
   lblAbtIntro.Caption :=
-    '一个约 0.97 MB 的单文件硬件档案与实时监控工具：离线采集 10 大类硬件信息，实时显示 CPU / 内存 / GPU / 磁盘 / 网络，支持复制本页、右键菜单与完整报告导出。';
+    '一个约 0.97 MB 的单文件硬件档案与实时监控工具：离线采集 10 大类硬件信息，每秒刷新实时指标（不受自动刷新间隔影响），支持 7 档刷新、复制本页、右键菜单与报告导出。';
   lblAbtIntro.TextStyle := txBody;
   lblAbtIntro.Foreground := tcPrimary;
   lblAbtIntro.WordWrap := True;
@@ -818,15 +825,18 @@ begin
     AddRow('程序信息', '界面组件', 'W11 Components · CnPack · StControls');
     AddRow('程序信息', '运行依赖', '仅 Windows 系统 DLL；无需 .bpl / .NET / VC++ 运行库');
     AddRow('程序信息', '运行环境', 'Windows 10 / 11，32 / 64 位系统，普通用户权限');
+    AddRow('程序信息', '刷新间隔', '5/10/30/60 秒，5/10 分钟，不刷新');
 
     AddRow('核心优势', '体积小巧', '完整功能打包为单个约 0.97 MB 的绿色 EXE');
     AddRow('核心优势', '零依赖', '组件静态链接，目标机器无需安装运行库或 BPL');
-    AddRow('核心优势', '信息全面', '10 大类、421 项硬件档案');
+    AddRow('核心优势', '信息全面', '10 大类、441 项硬件档案');
     AddRow('核心优势', '采集轻快', 'WMI 精简列 + Win32 API + PDH，后台线程采集');
     AddRow('核心优势', '安全克制', '不加载驱动、不联网、不上传数据');
-    AddRow('核心优势', '实时监控', 'CPU / 内存 / 磁盘 / 网络每秒采样，GPU 经 PDH 采样');
+    AddRow('核心优势', '实时监控', '每秒采样，不受自动刷新间隔影响');
+    AddRow('核心优势', '刷新灵活', '5 秒至 10 分钟多档，可选“不刷新”仅保留实时刷新');
     AddRow('核心优势', '报告能力', '复制当前行 / 当前页 / 完整报告，导出 UTF-8 报告');
     AddRow('核心优势', '现代界面', '卡片式界面，响应式布局（最小 1100×720），含关于页');
+    AddRow('核心优势', '滚轮顺手', '属性表与关于页支持鼠标滚轮；日期/星期/时间只读展示');
 
     AddRow('隐私与声明', '数据来源', 'WMI / CIM、Win32 API、PDH 计数器、注册表只读');
     AddRow('隐私与声明', '网络访问', '不发起任何网络请求，完全离线');
@@ -1350,7 +1360,7 @@ begin
       FWorker.RequestGpu;
   end;
 
-  if FAutoRefresh and (not FBusyFull) then
+  if FAutoRefresh and (FIntervalSec > 0) and (not FBusyFull) then
   begin
     Inc(FSecondsSinceFull);
     if FSecondsSinceFull >= FIntervalSec then
@@ -1369,11 +1379,19 @@ begin
     0: FIntervalSec := 5;
     1: FIntervalSec := 10;
     2: FIntervalSec := 30;
+    3: FIntervalSec := 60;
+    4: FIntervalSec := 300;
+    5: FIntervalSec := 600;
   else
-    FIntervalSec := 60;
+    FIntervalSec := 0;          { 不刷新：关闭全量自动刷新，实时指标仍每秒刷新 }
   end;
   FSecondsSinceFull := 0;
-  SetStatus(Format('自动刷新间隔：%d 秒', [FIntervalSec]));
+  if FIntervalSec <= 0 then
+    SetStatus('自动刷新：不刷新（实时指标仍每秒刷新，可手动立即刷新）')
+  else if FIntervalSec >= 60 then
+    SetStatus(Format('自动刷新间隔：%d 分钟', [FIntervalSec div 60]))
+  else
+    SetStatus(Format('自动刷新间隔：%d 秒', [FIntervalSec]));
 end;
 
 procedure TfrmMain.swAutoChange(Sender: TObject);
@@ -1381,7 +1399,12 @@ begin
   FAutoRefresh := swAuto.IsOn;
   FSecondsSinceFull := 0;
   if FAutoRefresh then
-    SetStatus('已开启自动刷新')
+  begin
+    if FIntervalSec <= 0 then
+      SetStatus('自动刷新已开启，但间隔为“不刷新”，仅手动刷新')
+    else
+      SetStatus('已开启自动刷新');
+  end
   else
     SetStatus('已暂停自动刷新（实时指标仍在刷新）');
 end;
@@ -1684,7 +1707,34 @@ var
   SP: TPoint;
   Tag: Integer;
   InGrid: Boolean;
+  G: TW11PropertyGrid;
+  ListHwnd, PrevFocus: HWND;
 begin
+  { 属性表内部 TW11PropertyList 仅在拥有键盘焦点时才响应滚轮；
+    页面上的滚轮由这里统一接管：临时聚焦内部列表并同步转发消息，随后还原焦点 }
+  if Msg.message = WM_MOUSEWHEEL then
+  begin
+    GetCursorPos(SP);
+    Tag := HitPageTag(SP);
+    if Tag = -1 then
+      G := gridAbout
+    else if Tag >= 2 then
+      G := grid
+    else
+      G := nil;
+    if (G = nil) or (G.Handle = 0) then Exit;
+    ListHwnd := FindWindowEx(G.Handle, 0, 'TW11PropertyList', nil);
+    if ListHwnd = 0 then Exit;
+    PrevFocus := Windows.GetFocus;
+    if PrevFocus <> ListHwnd then
+      Windows.SetFocus(ListHwnd);
+    SendMessage(ListHwnd, WM_MOUSEWHEEL, Msg.wParam, Msg.lParam);
+    if (PrevFocus <> 0) and (PrevFocus <> ListHwnd) and IsWindow(PrevFocus) then
+      Windows.SetFocus(PrevFocus);
+    Handled := True;
+    Exit;
+  end;
+
   if (Msg.message <> WM_RBUTTONDOWN) and (Msg.message <> WM_RBUTTONUP) then Exit;
   GetCursorPos(SP);
   Tag := HitPageTag(SP);

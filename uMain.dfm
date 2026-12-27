@@ -218,6 +218,7 @@ object frmMain: TfrmMain
         ParentFont = False
         TabOrder = 6
         TabStop = False
+        ReadOnly = True
       end
       object teWeek: TStWeekEdit
         Left = 158
@@ -232,6 +233,7 @@ object frmMain: TfrmMain
         ParentFont = False
         TabOrder = 7
         TabStop = False
+        ReadOnly = True
       end
       object teTime: TStTimeEdit
         Left = 18
@@ -246,6 +248,7 @@ object frmMain: TfrmMain
         ParentFont = False
         TabOrder = 8
         TabStop = False
+        ReadOnly = True
       end
       object lblStatTitle: TW11TextBlock
         Left = 18
